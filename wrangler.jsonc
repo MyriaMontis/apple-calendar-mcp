@@ -1,0 +1,32 @@
+{
+  // iCloudカレンダーを読み取り専用で読むMCPサーバー
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "apple-calendar-mcp",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+
+  // 予定の中身をCloudflare側に残さないため、ログ・トレースは全部オフ
+  "observability": { "enabled": false, "logs": { "enabled": false, "invocation_logs": false } },
+  "logpush": false,
+
+  "workers_dev": true,
+  "preview_urls": false,
+
+  // OAuthのトークン置き場（予定は保存しない）。id は README の手順で作ってから書き換える
+  "kv_namespaces": [
+    { "binding": "OAUTH_KV", "id": "REPLACE_WITH_YOUR_KV_ID" }
+  ],
+
+  "vars": {
+    // 予定を返すときのタイムゾーン
+    "DISPLAY_TZ": "Asia/Tokyo",
+    // OAuthの戻り先として許すホスト（カンマ区切り）。Claude以外からの接続を断る
+    "ALLOWED_REDIRECT_HOSTS": "claude.ai,claude.com"
+  }
+
+  // secret（wrangler secret put で登録。ここには書かない）:
+  //   ICLOUD_USERNAME      … Apple ID（メールアドレス）
+  //   ICLOUD_APP_PASSWORD  … appleid.apple.com で発行したApp用パスワード
+  //   AUTH_PASSPHRASE      … 接続を承認するときの合言葉（自分で決める）
+}

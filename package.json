@@ -1,0 +1,28 @@
+{
+  "name": "apple-calendar-mcp",
+  "version": "1.0.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "description": "Read-only MCP server for iCloud (Apple) Calendar via CalDAV, running on Cloudflare Workers with OAuth.",
+  "scripts": {
+    "types": "wrangler types",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "check": "npm run typecheck && npm test && wrangler deploy --dry-run --outdir dist",
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy"
+  },
+  "dependencies": {
+    "@cloudflare/workers-oauth-provider": "1.4.2",
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "fast-xml-parser": "5.12.1",
+    "ical.js": "2.2.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3",
+    "vitest": "5.1.2",
+    "wrangler": "4.173.1"
+  }
+}
