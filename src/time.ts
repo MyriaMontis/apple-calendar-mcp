@@ -1,4 +1,4 @@
-/** タイムゾーン関係の小さな道具（Intl だけで動く。外部ライブラリなし） */
+/** Small time zone helpers (Intl only, no external libraries) */
 
 export const DEFAULT_TZ = "Asia/Tokyo";
 
@@ -41,7 +41,7 @@ interface WallTime {
   second: number;
 }
 
-/** UTC の瞬間を、指定タイムゾーンの壁時計の値に分解する */
+/** Break a UTC instant into wall-clock fields in the given time zone */
 export function wallTimeInZone(date: Date, tz: string): WallTime {
   const parts = dtf(tz).formatToParts(date);
   const get = (type: string) => Number(parts.find((p) => p.type === type)?.value ?? "0");
@@ -55,18 +55,18 @@ export function wallTimeInZone(date: Date, tz: string): WallTime {
   };
 }
 
-/** その瞬間における UTC からのずれ（ミリ秒） */
+/** Offset from UTC at that instant (milliseconds) */
 export function zoneOffsetMs(date: Date, tz: string): number {
   const w = wallTimeInZone(date, tz);
   const asUtc = Date.UTC(w.year, w.month - 1, w.day, w.hour, w.minute, w.second);
   return asUtc - Math.floor(date.getTime() / 1000) * 1000;
 }
 
-/** 指定タイムゾーンの壁時計の時刻を UTC の瞬間に直す */
+/** Convert a wall-clock time in the given time zone to a UTC instant */
 export function zonedWallTimeToDate(w: WallTime, tz: string): Date {
   const guess = Date.UTC(w.year, w.month - 1, w.day, w.hour, w.minute, w.second);
   let result = guess - zoneOffsetMs(new Date(guess), tz);
-  // 夏時間の切り替わり付近のためにもう一度合わせる
+  // Adjust once more to handle daylight saving transitions
   const second = guess - zoneOffsetMs(new Date(result), tz);
   if (second !== result) result = second;
   return new Date(result);
@@ -80,19 +80,19 @@ function offsetString(ms: number): string {
   return `${sign}${pad(Math.floor(abs / 60))}:${pad(abs % 60)}`;
 }
 
-/** 例: 2026-12-12T14:00+09:00 */
+/** e.g. 2026-12-12T14:00+09:00 */
 export function formatDateTime(date: Date, tz: string): string {
   const w = wallTimeInZone(date, tz);
   return `${w.year}-${pad(w.month)}-${pad(w.day)}T${pad(w.hour)}:${pad(w.minute)}${offsetString(zoneOffsetMs(date, tz))}`;
 }
 
-/** 例: 2026-12-12 */
+/** e.g. 2026-12-12 */
 export function formatDate(date: Date, tz: string): string {
   const w = wallTimeInZone(date, tz);
   return `${w.year}-${pad(w.month)}-${pad(w.day)}`;
 }
 
-/** その日の 0:00（指定タイムゾーン） */
+/** Midnight at the start of that day (in the given time zone) */
 export function startOfDay(date: Date, tz: string): Date {
   const w = wallTimeInZone(date, tz);
   return zonedWallTimeToDate({ year: w.year, month: w.month, day: w.day, hour: 0, minute: 0, second: 0 }, tz);
@@ -107,10 +107,10 @@ const DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/;
 const LOCAL_DATETIME = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?$/;
 
 /**
- * 入力の日付・日時を読む。
- * - "2026-12-12" → その日の 0:00（tz）
- * - "2026-12-12T09:00" → tz の 9:00
- * - "2026-12-12T09:00+09:00" や "...Z" → そのまま
+ * Parse a user-supplied date or date-time.
+ * - "2026-12-12" → midnight of that day (in tz)
+ * - "2026-12-12T09:00" → 09:00 in tz
+ * - "2026-12-12T09:00+09:00" or "...Z" → as is
  */
 export function parseUserDate(input: string, tz: string): Date {
   const s = input.trim();
@@ -130,12 +130,12 @@ export function parseUserDate(input: string, tz: string): Date {
   }
   const d = new Date(s);
   if (Number.isNaN(d.getTime())) {
-    throw new Error(`日付として読めません: "${input}"（例: 2026-12-12 または 2026-12-12T09:00）`);
+    throw new Error(`Not a valid date: "${input}" (e.g. 2026-12-12 or 2026-12-12T09:00)`);
   }
   return d;
 }
 
-/** CalDAV の time-range 用（例: 20261212T000000Z） */
+/** For CalDAV time-range (e.g. 20261212T000000Z) */
 export function toCalDavUtc(date: Date): string {
   return date.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
 }

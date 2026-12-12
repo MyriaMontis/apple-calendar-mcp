@@ -1,15 +1,15 @@
-/** カレンダー一覧のキャッシュと、期間・検索での予定取得 */
+/** Calendar list cache, and fetching events by range or keyword */
 import { CalDavClient, type CalendarInfo } from "./caldav";
 import { expandCalendarObject, type CalendarEvent } from "./ical";
 import type { Env } from "./env";
 import { DEFAULT_TZ, isValidTimeZone } from "./time";
 
-/** 1回で返す予定の上限 */
+/** Maximum number of events returned per call */
 export const MAX_EVENTS = 300;
-/** 一度に見られる期間の上限（日） */
+/** Maximum range that can be queried at once (days) */
 export const MAX_RANGE_DAYS = 400;
 
-// カレンダー一覧（名前とURLだけ。予定の中身は持たない）をメモリに少しだけ置く
+// Briefly keep the calendar list in memory (names and URLs only, no event contents)
 let calendarCache: { key: string; at: number; calendars: CalendarInfo[] } | null = null;
 const CACHE_MS = 10 * 60 * 1000;
 
@@ -19,7 +19,7 @@ export function displayTz(env: Env): string {
 
 function client(env: Env): CalDavClient {
   if (!env.ICLOUD_USERNAME || !env.ICLOUD_APP_PASSWORD) {
-    throw new Error("ICLOUD_USERNAME / ICLOUD_APP_PASSWORD の secret が登録されていません。");
+    throw new Error("The ICLOUD_USERNAME / ICLOUD_APP_PASSWORD secrets are not set.");
   }
   return new CalDavClient({
     username: env.ICLOUD_USERNAME,
@@ -51,7 +51,7 @@ function pickCalendars(all: CalendarInfo[], wanted?: string[]): CalendarInfo[] {
   const picked = all.filter((c) => wantedSet.includes(norm(c.name)) || wantedSet.includes(norm(c.id)));
   if (picked.length === 0) {
     throw new Error(
-      `指定のカレンダーが見つかりません: ${wanted.join(", ")}。使えるのは: ${all.map((c) => c.name).join(", ")}`,
+      `Calendar not found: ${wanted.join(", ")}. Available calendars: ${all.map((c) => c.name).join(", ")}`,
     );
   }
   return picked;
@@ -61,7 +61,7 @@ export interface EventQuery {
   start: Date;
   end: Date;
   calendars?: string[];
-  /** 指定するとタイトル・場所・メモに含むものだけ */
+  /** When set, only events whose title, location or notes contain it */
   keyword?: string;
 }
 
@@ -72,9 +72,9 @@ export interface EventResult {
 }
 
 export async function getEvents(env: Env, q: EventQuery): Promise<EventResult> {
-  if (q.end.getTime() <= q.start.getTime()) throw new Error("end は start より後にしてください。");
+  if (q.end.getTime() <= q.start.getTime()) throw new Error("end must be after start.");
   if (q.end.getTime() - q.start.getTime() > MAX_RANGE_DAYS * 24 * 3600 * 1000) {
-    throw new Error(`期間は ${MAX_RANGE_DAYS} 日以内にしてください。`);
+    throw new Error(`The range must be ${MAX_RANGE_DAYS} days or less.`);
   }
   const tz = displayTz(env);
   const dav = client(env);
@@ -90,11 +90,11 @@ export async function getEvents(env: Env, q: EventQuery): Promise<EventResult> {
           try {
             all.push(...expandCalendarObject(obj.ics, cal.name, q.start, q.end, tz));
           } catch {
-            // 予定の中身はログに出さない。壊れた1件は飛ばす
+            // Never log event contents. Skip a single malformed event
           }
         }
       } catch (e) {
-        calendarErrors.push(`${cal.name}: ${e instanceof Error ? e.message : "読み込みに失敗"}`);
+        calendarErrors.push(`${cal.name}: ${e instanceof Error ? e.message : "failed to load"}`);
       }
     }),
   );

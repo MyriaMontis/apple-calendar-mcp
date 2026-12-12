@@ -1,4 +1,4 @@
-/** MCP サーバー本体（読み取り専用のツール3つ） */
+/** The MCP server itself (three read-only tools) */
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { insufficientScope, type OAuthResourceContext } from "@cloudflare/workers-oauth-provider";
@@ -15,7 +15,7 @@ const ok = (data: unknown): ToolResult => ({
   content: [{ type: "text", text: JSON.stringify(data, null, 1) }],
 });
 const fail = (e: unknown): ToolResult => ({
-  content: [{ type: "text", text: e instanceof Error ? e.message : "エラーが起きました" }],
+  content: [{ type: "text", text: e instanceof Error ? e.message : "An error occurred" }],
   isError: true,
 });
 
@@ -28,7 +28,7 @@ function resolveRange(env: Env, start: string | undefined, end: string | undefin
   let e: Date;
   if (end) {
     e = parseUserDate(end, tz);
-    // 日付だけの end は「その日を含む」
+    // A date-only end is inclusive of that day
     if (/^\d{4}-\d{2}-\d{2}$/.test(end.trim())) e = addDays(e, 1, tz);
   } else {
     e = addDays(start ? startOfDay(s, tz) : startOfDay(now, tz), defaultForwardDays, tz);
@@ -41,16 +41,16 @@ export function createServer(env: Env): McpServer {
     { name: "apple-calendar-mcp", version: "1.0.0" },
     {
       instructions:
-        "iCloud（Apple純正）カレンダーを読み取り専用で読むサーバーです。予定の作成・変更・削除はできません。" +
-        "日時は既定で Asia/Tokyo。日付は YYYY-MM-DD、日時は YYYY-MM-DDTHH:mm で渡してください。",
+        "Read-only access to iCloud (Apple) Calendar. Events cannot be created, changed or deleted. " +
+        `Times use the ${displayTz(env)} time zone. Pass dates as YYYY-MM-DD and date-times as YYYY-MM-DDTHH:mm.`,
     },
   );
 
   server.registerTool(
     "list_calendars",
     {
-      title: "カレンダー一覧",
-      description: "iCloud カレンダーの一覧（名前・ID・色）を返す。iCloud と同期していないカレンダーは出ない。",
+      title: "List calendars",
+      description: "Lists iCloud calendars (name, ID, color). Calendars not synced with iCloud are not included.",
       inputSchema: {},
       annotations: readOnly,
     },
@@ -74,18 +74,18 @@ export function createServer(env: Env): McpServer {
   const calendarsArg = z
     .array(z.string())
     .optional()
-    .describe("絞り込むカレンダーの名前かID。省略で全部");
+    .describe("Calendar names or IDs to filter by. Omit for all calendars");
 
   server.registerTool(
     "get_events",
     {
-      title: "期間の予定を取得",
+      title: "Get events in a range",
       description:
-        `指定期間の予定を返す（繰り返し予定は展開済み、開始順）。start/end 省略時は今日から7日間。` +
-        `end に日付だけを渡すとその日を含む。期間は最大${MAX_RANGE_DAYS}日、最大${MAX_EVENTS}件。`,
+        `Returns events in the given range (recurring events expanded, sorted by start). Defaults to the next 7 days from today when start/end are omitted. ` +
+        `A date-only end includes that day. Maximum range is ${MAX_RANGE_DAYS} days and at most ${MAX_EVENTS} events are returned.`,
       inputSchema: {
-        start: z.string().optional().describe("開始。例: 2026-12-12 / 2026-12-12T09:00"),
-        end: z.string().optional().describe("終了。例: 2026-12-18（その日を含む）/ 2026-12-12T18:00"),
+        start: z.string().optional().describe("Start. e.g. 2026-12-12 / 2026-12-12T09:00"),
+        end: z.string().optional().describe("End. e.g. 2026-12-18 (inclusive) / 2026-12-12T18:00"),
         calendars: calendarsArg,
       },
       annotations: readOnly,
@@ -111,13 +111,13 @@ export function createServer(env: Env): McpServer {
   server.registerTool(
     "search_events",
     {
-      title: "予定をキーワード検索",
+      title: "Search events by keyword",
       description:
-        "タイトル・場所・メモにキーワードを含む予定を探す。start/end 省略時は30日前から180日後まで。",
+        "Finds events whose title, location or notes contain the keyword. Defaults to 30 days ago through 180 days ahead when start/end are omitted.",
       inputSchema: {
-        query: z.string().min(1).describe("探す言葉"),
-        start: z.string().optional().describe("開始。例: 2026-11-01"),
-        end: z.string().optional().describe("終了。例: 2027-03-31（その日を含む）"),
+        query: z.string().min(1).describe("Text to search for"),
+        start: z.string().optional().describe("Start. e.g. 2026-11-01"),
+        end: z.string().optional().describe("End. e.g. 2027-03-31 (inclusive)"),
         calendars: calendarsArg,
       },
       annotations: readOnly,
@@ -144,10 +144,10 @@ export function createServer(env: Env): McpServer {
   return server;
 }
 
-/** OAuth を通った /mcp へのリクエストを処理する（毎回使い捨ての、状態を持たないサーバー） */
+/** Handles authenticated requests to /mcp (a fresh, stateless server per request) */
 export const mcpApiHandler = {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
-    // OAuthProvider がトークンを確かめたうえで ctx.auth を入れてくる
+    // OAuthProvider validates the token and then sets ctx.auth
     const auth = (ctx as Partial<OAuthResourceContext<unknown>>).auth;
     if (!auth) return new Response("Unauthorized", { status: 401 });
     if (!auth.scope.includes(REQUIRED_SCOPE)) {

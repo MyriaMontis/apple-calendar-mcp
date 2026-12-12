@@ -1,4 +1,4 @@
-/** iCloud の CalDAV を読むだけの小さなクライアント */
+/** A small, read-only CalDAV client for iCloud */
 import { XMLParser } from "fast-xml-parser";
 import { toCalDavUtc } from "./time";
 
@@ -15,7 +15,7 @@ export class CalDavError extends Error {
 }
 
 export interface CalendarInfo {
-  /** 短いID（URL の最後の部分） */
+  /** Short ID (the last segment of the URL) */
   id: string;
   name: string;
   url: string;
@@ -31,7 +31,7 @@ export interface CalendarObject {
 export interface CalDavConfig {
   username: string;
   password: string;
-  /** 試験用。未指定なら iCloud */
+  /** For testing. Defaults to iCloud */
   baseUrl?: string;
 }
 
@@ -56,7 +56,7 @@ function asText(node: unknown): string | undefined {
   if (typeof node === "number" || typeof node === "boolean") return String(node);
   if (Array.isArray(node)) return asText(node[0]);
   if (typeof node === "object") {
-    // <href> を入れ子で持つ要素（current-user-principal など）
+    // Elements that wrap an <href> (current-user-principal etc.)
     const href = (node as XmlNode)["href"];
     if (href !== undefined) return asText(href);
     const t = (node as XmlNode)["#text"];
@@ -66,7 +66,7 @@ function asText(node: unknown): string | undefined {
   return undefined;
 }
 
-/** 数値文字参照が残っていたら戻す（&#13; など） */
+/** Decode any remaining numeric character references (e.g. &#13;) */
 function decodeNumericEntities(s: string): string {
   return s.replace(/&#(x[0-9a-fA-F]+|\d+);/g, (_, code: string) => {
     const n = code[0] === "x" || code[0] === "X" ? parseInt(code.slice(1), 16) : parseInt(code, 10);
@@ -76,14 +76,14 @@ function decodeNumericEntities(s: string): string {
 
 interface DavResponse {
   href: string;
-  /** status が 200 の prop だけ */
+  /** Only props whose status is 2xx */
   props: XmlNode;
 }
 
 function parseMultistatus(xml: string): DavResponse[] {
   const doc = parser.parse(xml) as XmlNode;
   const ms = doc["multistatus"] as XmlNode | undefined;
-  if (!ms) throw new CalDavError("CalDAV の返事が読めませんでした（multistatus がありません）");
+  if (!ms) throw new CalDavError("Could not read the CalDAV response (no multistatus element)");
   const responses = (ms["response"] as XmlNode[] | undefined) ?? [];
   return responses.map((r) => {
     const props: XmlNode = {};
@@ -107,7 +107,7 @@ export class CalDavClient {
     this.allowedHost = cfg.baseUrl
       ? (host) => host === baseHost
       : (host) => host === "icloud.com" || host.endsWith(".icloud.com");
-    // Apple ID はメール形式。Basic 認証の文字列は UTF-8 で作る
+    // The Apple ID is an email address. Build the Basic auth string as UTF-8
     const bytes = new TextEncoder().encode(`${cfg.username}:${cfg.password}`);
     let bin = "";
     for (const b of bytes) bin += String.fromCharCode(b);
@@ -115,8 +115,8 @@ export class CalDavClient {
   }
 
   /**
-   * PROPFIND / REPORT を送る。リダイレクトは自分で追う
-   * （fetch に任せると別ホストへ飛んだときに認証ヘッダーが落ちるため）。
+   * Sends a PROPFIND / REPORT and follows redirects manually
+   * (fetch drops the Authorization header when redirected to another host).
    */
   private async request(
     url: string,
@@ -128,10 +128,10 @@ export class CalDavClient {
     for (let hop = 0; hop < 5; hop++) {
       const u = new URL(current);
       if (u.protocol !== "https:" && !(u.protocol === "http:" && this.isLocalTest())) {
-        throw new CalDavError("https 以外の宛先には送りません");
+        throw new CalDavError("Refusing to send to a non-https URL");
       }
       if (!this.allowedHost(u.hostname)) {
-        throw new CalDavError(`想定外のホストへのリダイレクトを止めました: ${u.hostname}`);
+        throw new CalDavError(`Blocked a redirect to an unexpected host: ${u.hostname}`);
       }
       const res = await fetch(current, {
         method,
@@ -147,24 +147,24 @@ export class CalDavClient {
       if ([301, 302, 303, 307, 308].includes(res.status)) {
         const loc = res.headers.get("location");
         await res.body?.cancel();
-        if (!loc) throw new CalDavError("リダイレクト先がありません", res.status);
+        if (!loc) throw new CalDavError("Redirect without a Location header", res.status);
         current = new URL(loc, current).toString();
         continue;
       }
       if (res.status === 401 || res.status === 403) {
         await res.body?.cancel();
         throw new CalDavError(
-          "iCloud の認証に失敗しました。Apple ID と App 用パスワード（secret）を確認してください。",
+          "iCloud authentication failed. Check the Apple ID and app-specific password secrets.",
           res.status,
         );
       }
       if (res.status !== 207 && !(res.status >= 200 && res.status < 300)) {
         await res.body?.cancel();
-        throw new CalDavError(`iCloud がエラーを返しました（HTTP ${res.status}）`, res.status);
+        throw new CalDavError(`iCloud returned an error (HTTP ${res.status})`, res.status);
       }
       return { text: await res.text(), url: current };
     }
-    throw new CalDavError("リダイレクトが多すぎます");
+    throw new CalDavError("Too many redirects");
   }
 
   private isLocalTest(): boolean {
@@ -172,7 +172,7 @@ export class CalDavClient {
     return h === "localhost" || h === "127.0.0.1";
   }
 
-  /** principal → calendar-home-set → カレンダー一覧 */
+  /** principal → calendar-home-set → list of calendars */
   async listCalendars(): Promise<CalendarInfo[]> {
     const principalRes = await this.request(
       this.base,
@@ -182,7 +182,7 @@ export class CalDavClient {
       "0",
     );
     const principalHref = asText(parseMultistatus(principalRes.text)[0]?.props["current-user-principal"]);
-    if (!principalHref) throw new CalDavError("current-user-principal が見つかりませんでした");
+    if (!principalHref) throw new CalDavError("current-user-principal not found");
     const principalUrl = new URL(principalHref.trim(), principalRes.url).toString();
 
     const homeRes = await this.request(
@@ -193,7 +193,7 @@ export class CalDavClient {
       "0",
     );
     const homeHref = asText(parseMultistatus(homeRes.text)[0]?.props["calendar-home-set"]);
-    if (!homeHref) throw new CalDavError("calendar-home-set が見つかりませんでした");
+    if (!homeHref) throw new CalDavError("calendar-home-set not found");
     const homeUrl = new URL(homeHref.trim(), homeRes.url).toString();
 
     const listRes = await this.request(
@@ -220,7 +220,7 @@ export class CalDavClient {
       const comps = ((compSet?.["comp"] as XmlNode[] | undefined) ?? []).map((c) =>
         String(c["@_name"] ?? "").toUpperCase(),
       );
-      if (comps.length > 0 && !comps.includes("VEVENT")) continue; // リマインダー等は除く
+      if (comps.length > 0 && !comps.includes("VEVENT")) continue; // skip Reminders and other non-event collections
       const url = new URL(r.href.trim(), listRes.url).toString();
       const id = decodeURIComponent(url.replace(/\/+$/, "").split("/").pop() ?? url);
       const name = asText(r.props["displayname"])?.trim() || id;
@@ -231,7 +231,7 @@ export class CalDavClient {
     return calendars;
   }
 
-  /** 期間に重なる予定ファイルを取得（繰り返しの展開はこちら側で行う） */
+  /** Fetch event objects that overlap the range (recurrences are expanded on our side) */
   async fetchEvents(calendarUrl: string, start: Date, end: Date): Promise<CalendarObject[]> {
     const res = await this.request(
       calendarUrl,

@@ -1,23 +1,23 @@
 import type { OAuthHelpers } from "@cloudflare/workers-oauth-provider";
 
-/** Worker の環境変数・バインディング */
+/** Worker environment variables and bindings */
 export interface Env {
-  /** OAuth のトークン・クライアント情報の置き場（予定は入れない） */
+  /** Storage for OAuth tokens and client info (no events are stored here) */
   OAUTH_KV: KVNamespace;
-  /** OAuthProvider が差し込むヘルパー */
+  /** Helpers injected by OAuthProvider */
   OAUTH_PROVIDER: OAuthHelpers;
 
-  /** secret: Apple ID（メールアドレス） */
+  /** secret: Apple ID (email address) */
   ICLOUD_USERNAME: string;
-  /** secret: appleid.apple.com で発行した App 用パスワード */
+  /** secret: app-specific password created at appleid.apple.com */
   ICLOUD_APP_PASSWORD: string;
-  /** secret: 接続を承認するときの合言葉 */
+  /** secret: passphrase required to approve a connection */
   AUTH_PASSPHRASE: string;
 
-  /** var: 予定を返すときのタイムゾーン（例: Asia/Tokyo） */
+  /** var: time zone used when returning events (e.g. Asia/Tokyo) */
   DISPLAY_TZ?: string;
-  /** var: OAuth の戻り先として許すホスト（カンマ区切り） */
+  /** var: hosts allowed as OAuth redirect targets (comma-separated) */
   ALLOWED_REDIRECT_HOSTS?: string;
-  /** var（ローカル試験用のみ）: CalDAV の入口。未設定なら iCloud */
+  /** var (local testing only): CalDAV base URL. Defaults to iCloud when unset */
   CALDAV_BASE_URL?: string;
 }

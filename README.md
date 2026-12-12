@@ -1,161 +1,159 @@
 # apple-calendar-mcp
 
-iCloud（Apple純正）カレンダーを **読み取り専用** で Claude に渡す、自作のリモート MCP サーバーです。
-Cloudflare Workers の無料枠で動き、Mac が寝ていても iPhone の Claude から使えます。
+A self-hosted, **read-only** remote MCP server that lets Claude read your iCloud (Apple) Calendar over CalDAV.
+It runs on the Cloudflare Workers free plan, so you can use it from Claude on your iPhone even while your Mac is asleep.
 
-> **English:** A self-hosted, read-only remote MCP server that lets Claude read your iCloud (Apple) Calendar over CalDAV. It runs on the Cloudflare Workers free plan, uses OAuth (the approval page is guarded by a passphrase you choose), and never stores your events. Each user deploys their own copy with their own Apple app-specific password; nothing is shared. Setup steps below are in Japanese, but the commands are the same.
-
-**自分専用に、自分の Cloudflare にデプロイして使うものです。** 他人の Apple ID を預かる共用サーバーとして動かすことは想定していません（App用パスワードは予定以外にも使える鍵なので、やめておきましょう）。
+**Deploy your own copy to your own Cloudflare account, for yourself only.** It is not designed to run as a shared server that holds other people's Apple IDs. (An app-specific password unlocks more than your calendar, so please don't.)
 
 ```
-Claude（Duet のカスタムコネクタ）
-   │  OAuth（合言葉を知っている人だけ承認できる）
+Claude (custom connector)
+   │  OAuth (only someone who knows the passphrase can approve)
    ▼
-Cloudflare Worker  /mcp   ← このプロジェクト
-   │  Apple ID ＋ App用パスワード（Worker の secret）
+Cloudflare Worker  /mcp   ← this project
+   │  Apple ID + app-specific password (Worker secrets)
    ▼
-iCloud CalDAV（caldav.icloud.com）
+iCloud CalDAV (caldav.icloud.com)
 ```
 
-## できること（ツール3つ・全部読み取りだけ）
+## What it can do (three tools, all read-only)
 
-| ツール | 内容 |
+| Tool | Description |
 | --- | --- |
-| `list_calendars` | カレンダーの一覧（名前・ID・色） |
-| `get_events` | 期間の予定（繰り返しは展開済み）。省略時は今日から7日間 |
-| `search_events` | タイトル・場所・メモのキーワード検索。省略時は30日前〜180日後 |
+| `list_calendars` | Lists your calendars (name, ID, color) |
+| `get_events` | Events in a date range, with recurring events expanded. Defaults to the next 7 days |
+| `search_events` | Keyword search across title, location and notes. Defaults to 30 days ago through 180 days ahead |
 
-- 時刻は `Asia/Tokyo`（`wrangler.jsonc` の `DISPLAY_TZ` で変更可）。
-- 予定の作成・変更・削除はできません（コードにありません）。
-- iCloud と同期していないカレンダー（「このMac」だけのものなど）は見えません。
+- Times are returned in `Asia/Tokyo` by default. Change `DISPLAY_TZ` in `wrangler.jsonc` to any IANA time zone.
+- Events cannot be created, changed or deleted (there is no code for it).
+- Calendars that are not synced with iCloud (for example "On My Mac" calendars) are not visible.
 
-## どこに何が残るか
+## What is stored where
 
-| 場所 | 残るもの |
+| Where | What |
 | --- | --- |
-| Worker の secret | Apple ID、App用パスワード、合言葉（暗号化して保存） |
-| KV（OAUTH_KV） | OAuth のトークン類（ハッシュ化）と、合言葉のまちがい回数 |
-| 予定の中身 | **どこにも保存しない**。ログ・トレースもオフ（`observability.enabled: false`） |
+| Worker secrets | Apple ID, app-specific password, passphrase (stored encrypted) |
+| KV (`OAUTH_KV`) | OAuth tokens and related data (hashed), and the count of wrong passphrase attempts |
+| Event contents | **Not stored anywhere.** Logs and traces are off (`observability.enabled: false`) |
 
-App用パスワードは iCloud メールなどにも使える鍵です。チャットには絶対に貼らず、下の `wrangler secret put` のプロンプトにだけ入力してください。
+An app-specific password also works for things like iCloud Mail. Never paste it into a chat. Enter it only at the `wrangler secret put` prompt below.
 
 ---
 
-## デプロイ手順（Mac のターミナル）
+## Deployment (Terminal on your Mac)
 
-### 0. 用意するもの
+### 0. What you need
 
-- Node.js 20 以上（`node -v` で確認）
-- Cloudflare のアカウント（無料。https://dash.cloudflare.com/sign-up ）
-- Apple ID の App用パスワード（手順 4 で作る）
-- 合言葉（12文字以上。Claude からの接続を承認するときに入力する。自分で決める）
+- Node.js 20 or later (check with `node -v`)
+- A Cloudflare account (free: https://dash.cloudflare.com/sign-up)
+- An app-specific password for your Apple ID (created in step 4)
+- A passphrase of 12 characters or more. You choose it, and you enter it when approving a connection from Claude
 
-### 1. フォルダを置いて依存を入れる
+### 1. Get the code and install dependencies
 
-このリポジトリを clone するか zip を展開して、Mac の好きな場所に置いて:
+Clone this repository (or unzip it) anywhere on your Mac, then:
 
 ```sh
-cd ~/path/to/apple-calendar-mcp   # 置いた場所に合わせる
+cd ~/path/to/apple-calendar-mcp   # wherever you put it
 npm install
 npm run types
-npm run check        # 型チェック・テスト・ビルド確認（デプロイはしない）
+npm run check        # type check, tests and a dry-run build (does not deploy)
 ```
 
-`npm run check` の最後に `--dry-run: exiting now.` が出れば OK。
+You're good if `npm run check` ends with `--dry-run: exiting now.`
 
-### 2. Cloudflare にログイン
+### 2. Log in to Cloudflare
 
 ```sh
 npx wrangler login
 ```
 
-ブラウザが開くので、Cloudflare の画面で許可します。
+A browser window opens. Allow access on the Cloudflare page.
 
-### 3. KV（トークン置き場）を作る
+### 3. Create the KV namespace (token storage)
 
 ```sh
 npx wrangler kv namespace create OAUTH_KV
 ```
 
-表示された `id` を `wrangler.jsonc` の `REPLACE_WITH_YOUR_KV_ID` と置き換えます。
-（wrangler が「設定に追加しますか？」と聞いてきたら `n` で断り、自分で置き換えるのがおすすめ。`OAUTH_KV` が二重にならないようにだけ注意。最終的に `kv_namespaces` が1つで、`binding` が `OAUTH_KV`、`id` が実際の値になっていれば OK）
+Replace `REPLACE_WITH_YOUR_KV_ID` in `wrangler.jsonc` with the `id` it prints.
+(If wrangler asks whether to add it to your config, answering `n` and replacing the id yourself is recommended. Just make sure `OAUTH_KV` isn't listed twice. In the end there should be exactly one entry in `kv_namespaces`, with `binding` set to `OAUTH_KV` and `id` set to the real value.)
 
-### 4. App用パスワードを作る
+### 4. Create an app-specific password
 
-1. https://account.apple.com （appleid.apple.com）にサインイン
-2. 「サインインとセキュリティ」→「App用パスワード」
-3. 名前は `calendar-mcp` などにして作成 → 表示された `xxxx-xxxx-xxxx-xxxx` を次の手順ですぐ使う
+1. Sign in at https://account.apple.com (appleid.apple.com)
+2. Go to **Sign-In and Security** → **App-Specific Passwords**
+3. Create one with a name like `calendar-mcp`, and use the `xxxx-xxxx-xxxx-xxxx` it shows in step 6
 
-### 5. デプロイ
+### 5. Deploy
 
 ```sh
 npx wrangler deploy
 ```
 
-初回は workers.dev のサブドメイン名を聞かれることがあります。
-最後に出る URL（`https://apple-calendar-mcp.＜サブドメイン＞.workers.dev`）を控えておきます。
+The first time, you may be asked to pick a workers.dev subdomain.
+Note the URL printed at the end (`https://apple-calendar-mcp.<your-subdomain>.workers.dev`).
 
-### 6. secret を登録（プロンプトに自分で入力）
-
-```sh
-npx wrangler secret put ICLOUD_USERNAME       # Apple ID（メールアドレス）
-npx wrangler secret put ICLOUD_APP_PASSWORD   # 手順4の App用パスワード
-npx wrangler secret put AUTH_PASSPHRASE       # 自分で決めた合言葉（12文字以上）
-```
-
-登録した時点で反映されます（再デプロイ不要）。
-
-### 7. 動いているか確かめる
+### 6. Set the secrets (type them at the prompts yourself)
 
 ```sh
-URL=https://apple-calendar-mcp.＜サブドメイン＞.workers.dev
-curl $URL/                                   # 「MCP の入口は /mcp です」が出る
-curl -i -X POST $URL/mcp                     # 401 Unauthorized が出れば正常（トークンなしは断る）
+npx wrangler secret put ICLOUD_USERNAME       # your Apple ID (email address)
+npx wrangler secret put ICLOUD_APP_PASSWORD   # the app-specific password from step 4
+npx wrangler secret put AUTH_PASSPHRASE       # the passphrase you chose (12+ characters)
 ```
 
-### 8. Claude にコネクタを追加
+They take effect immediately (no redeploy needed).
 
-1. Claude のカスタムコネクタ追加画面を開く（Claude Duet なら **設定 → Connections（または Plugins）→ Add custom connector**、claude.ai なら設定のコネクタ欄）
-2. URL に `https://apple-calendar-mcp.＜サブドメイン＞.workers.dev/mcp` を入れる。名前は `Apple Calendar` など
-3. 承認画面が開いたら、送り先が `claude.ai` になっていることを確かめて、合言葉を入れて「許可」を **1回だけ** 押す（数秒で Claude の画面に戻る）
-4. チャットで「来週の予定を教えて」などと聞いてみる
+### 7. Check that it works
 
-承認画面で合言葉を入れるのは、**自分で Claude から接続を始めたときだけ** にしてください。人から送られてきたリンクの承認画面には入れないこと。
+```sh
+URL=https://apple-calendar-mcp.<your-subdomain>.workers.dev
+curl $URL/                                   # prints "the MCP endpoint is /mcp"
+curl -i -X POST $URL/mcp                     # 401 Unauthorized is expected (requests without a token are refused)
+```
+
+### 8. Add the connector in Claude
+
+1. Open Claude's custom connector screen (in Claude Duet: **Settings → Connections (or Plugins) → Add custom connector**; on claude.ai: the Connectors section in Settings)
+2. Enter `https://apple-calendar-mcp.<your-subdomain>.workers.dev/mcp` as the URL, and a name such as `Apple Calendar`
+3. When the consent page opens, check that it redirects to `claude.ai`, enter your passphrase, and press **Allow** **once** (you'll be back in Claude within a few seconds)
+4. Try asking something like "What's on my calendar next week?"
+
+Only enter your passphrase on a consent page **when you started the connection from Claude yourself.** Never enter it on a consent page opened from a link someone sent you.
 
 ---
 
-## 困ったとき
+## Troubleshooting
 
-| 症状 | 対処 |
+| Symptom | Fix |
 | --- | --- |
-| 「iCloud の認証に失敗しました」 | `ICLOUD_USERNAME` / `ICLOUD_APP_PASSWORD` を `wrangler secret put` で入れ直す。App用パスワードを取り消していないか確認 |
-| 承認画面で「許可リストにありません」 | Claude 以外の送り先。自分で使うアプリなら `wrangler.jsonc` の `ALLOWED_REDIRECT_HOSTS` に足して再デプロイ |
-| 「まちがいが多すぎます」 | 合言葉を1時間に10回まちがえると1時間締め出し。時間をおいてやり直す |
-| 一部のカレンダーが出ない | iPhone/Mac の設定で、そのカレンダーが iCloud に入っているか確認。購読カレンダーや「このMac」だけのものは出ないことがある |
-| `Error 1102`（CPU 時間超過） | 無料プランは1リクエストあたりの CPU 時間が短い。期間を短くして聞くか、Workers Paid（月5ドル）にする |
-| 「This authorization expired or was already used」 | 「許可」を2回押した、または承認画面を10分以上開いたままだった。Claude 側から接続をやり直し、許可は1回だけ押す |
-| Add しようとすると「already on your account … isn't signed in」 | 前に追加したコネクタがサインイン前のまま残っている。新しく足さず、コネクタ一覧で `Apple` などと検索して、そのコネクタの Connect を押す |
-| 外部ブラウザでも承認が通らない | `npx wrangler tail --format pretty` を流しながら接続すると、届いたリクエストが見える（合言葉は表示されない） |
-| もう一度承認し直したい | Claude 側でコネクタを外して追加し直す |
+| "iCloud authentication failed" | Set `ICLOUD_USERNAME` / `ICLOUD_APP_PASSWORD` again with `wrangler secret put`. Make sure the app-specific password hasn't been revoked |
+| Consent page says the redirect host "is not on the allowlist" | The connection isn't from Claude. If it's an app you use yourself, add its host to `ALLOWED_REDIRECT_HOSTS` in `wrangler.jsonc` and redeploy |
+| "Too many wrong attempts" | 10 wrong passphrases within an hour locks approval for an hour. Wait and try again |
+| Some calendars don't show up | Check on your iPhone or Mac that the calendar is stored in iCloud. Subscribed calendars and "On My Mac" calendars may not appear |
+| `Error 1102` (CPU time exceeded) | The free plan allows little CPU time per request. Ask about a shorter range, or switch to Workers Paid ($5/month) |
+| "This authorization expired or was already used" | **Allow** was pressed twice, or the consent page was left open for more than 10 minutes. Start the connection again from Claude and press **Allow** only once |
+| Adding the connector says it's "already on your account … isn't signed in" | A connector you added earlier is still waiting for sign-in. Don't add a new one: find it in your connector list (search for `Apple`, for example) and press its Connect button |
+| Approval fails even in an external browser | Run `npx wrangler tail --format pretty` while connecting to see the incoming requests (the passphrase is not shown) |
+| You want to approve again from scratch | Remove the connector in Claude and add it again |
 
-## 使うのをやめるとき
+## Uninstalling
 
 ```sh
-npx wrangler delete            # Worker を消す
+npx wrangler delete            # deletes the Worker
 ```
 
-そのあと Apple ID の「App用パスワード」から `calendar-mcp` を取り消し、Claude のコネクタも外します。
+Then revoke `calendar-mcp` under **App-Specific Passwords** for your Apple ID, and remove the connector in Claude.
 
-## 開発メモ
+## Development notes
 
-- `npm test` … iCalendar の解釈・CalDAV の返事の読み取りのテスト（サンプルデータ。実際の iCloud には接続しない）
-- `src/caldav.ts` … PROPFIND / REPORT。リダイレクトは自前で追い、iCloud 以外のホストへは送らない
-- `src/ical.ts` … ical.js で解釈。繰り返し（RRULE・EXDATE・個別変更）はこちらで展開
-- `src/auth.ts` … `/authorize` の承認画面（合言葉・送り先チェック）
-- `src/index.ts` … `@cloudflare/workers-oauth-provider` の設定（DCR と CIMD の両方に対応）
-- `CALDAV_BASE_URL` はローカル試験用。本番では設定しない
-- 承認画面は、アプリ内ブラウザで Cookie が戻らない場合に備えて、ライブラリの同意 Cookie の値をフォームにも入れて補っている（許可には合言葉が必須）。CSP の `form-action` は、許可後の Claude への 302 を止めないよう `'self' https:` にしている（送り先はサーバー側で claude.ai / claude.com に限定）
+- `npm test` runs tests for iCalendar parsing and CalDAV response handling (sample data only; it never connects to iCloud)
+- `src/caldav.ts`: PROPFIND / REPORT. Follows redirects manually and never sends credentials to hosts other than iCloud
+- `src/ical.ts`: parsing with ical.js. Recurrences (RRULE, EXDATE and modified occurrences) are expanded here
+- `src/auth.ts`: the `/authorize` consent page (passphrase and redirect host checks)
+- `src/index.ts`: `@cloudflare/workers-oauth-provider` configuration (supports both DCR and CIMD)
+- `CALDAV_BASE_URL` is for local testing only. Leave it unset in production
+- In case an in-app browser doesn't send cookies back, the consent page also puts the library's consent cookie value into the form and restores it on submit (approval still requires the passphrase). The CSP `form-action` is `'self' https:` so it doesn't block the 302 back to Claude after approval (redirect targets are limited to claude.ai / claude.com on the server side)
 
-## ライセンス
+## License
 
-MIT（`LICENSE` を参照）
+MIT (see `LICENSE`)

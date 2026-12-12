@@ -9,7 +9,7 @@ const ms = (body: string) => new Response(body, { status: 207, headers: { "Conte
 afterEach(() => vi.unstubAllGlobals());
 
 describe("CalDavClient", () => {
-  it("リダイレクト先でも認証ヘッダーを付け、カレンダーを見つける", async () => {
+  it("keeps the auth header across redirects and finds calendars", async () => {
     const seen: { url: string; auth: string | null }[] = [];
     vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
@@ -30,27 +30,27 @@ describe("CalDavClient", () => {
 
     const c = new CalDavClient({ username: "someone@example.com", password: "abcd-efgh-ijkl-mnop" });
     const cals = await c.listCalendars();
-    expect(cals.map((x) => x.name)).toEqual(["大学", "開発"]);
+    expect(cals.map((x) => x.name)).toEqual(["School", "Work"]);
     expect(cals[0]).toMatchObject({ id: "home", color: "#1BADF8FF" });
     expect(cals[1]?.id).toBe("work cal");
     expect(seen.every((s) => s.auth?.startsWith("Basic "))).toBe(true);
   });
 
-  it("iCloud 以外へのリダイレクトは止める", async () => {
+  it("blocks redirects to hosts other than iCloud", async () => {
     vi.stubGlobal("fetch", async () =>
       new Response(null, { status: 302, headers: { Location: "https://evil.example.net/" } }),
     );
     const c = new CalDavClient({ username: "u", password: "p" });
-    await expect(c.listCalendars()).rejects.toThrow(/想定外のホスト/);
+    await expect(c.listCalendars()).rejects.toThrow(/unexpected host/);
   });
 
-  it("401 はわかりやすいエラーにする", async () => {
+  it("turns 401 into a clear error", async () => {
     vi.stubGlobal("fetch", async () => new Response("", { status: 401 }));
     const c = new CalDavClient({ username: "u", password: "p" });
-    await expect(c.listCalendars()).rejects.toThrow(/認証に失敗/);
+    await expect(c.listCalendars()).rejects.toThrow(/authentication failed/);
   });
 
-  it("REPORT の calendar-data（CDATA / &#13; 入り）を読める", async () => {
+  it("reads REPORT calendar-data (CDATA and &#13;)", async () => {
     let body = "";
     vi.stubGlobal("fetch", async (_: RequestInfo | URL, init?: RequestInit) => {
       body = String(init?.body);
@@ -67,7 +67,7 @@ describe("CalDavClient", () => {
     const objs = await c.fetchEvents("https://p99-caldav.icloud.com/1234567/calendars/home/", start, end);
     expect(body).toContain('start="20261213T150000Z"');
     expect(objs).toHaveLength(2);
-    const evs = objs.flatMap((o) => expandCalendarObject(o.ics, "大学", start, end, "Asia/Tokyo"));
-    expect(evs.map((e) => e.title).sort()).toEqual(["ゼミ（時間変更）", "病理学各論 試験"]);
+    const evs = objs.flatMap((o) => expandCalendarObject(o.ics, "School", start, end, "Asia/Tokyo"));
+    expect(evs.map((e) => e.title).sort()).toEqual(["Final exam", "Seminar (rescheduled)"]);
   });
 });

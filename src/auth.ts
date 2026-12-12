@@ -1,13 +1,13 @@
 /**
- * /authorize：Claude から接続を求められたときの承認画面。
- * 合言葉（AUTH_PASSPHRASE）を知っている人だけが承認できる。
+ * /authorize: the consent page shown when Claude asks to connect.
+ * Only someone who knows the passphrase (AUTH_PASSPHRASE) can approve.
  */
 import { AuthorizationError, CimdFetchError, type AuthRequest, type ConsentDescription } from "@cloudflare/workers-oauth-provider";
 import type { Env } from "./env";
 import { REQUIRED_SCOPE } from "./mcp";
 
 const OWNER_ID = "owner";
-const MAX_FAILURES = 10; // 1時間にこれ以上まちがえたら締め出す
+const MAX_FAILURES = 10; // lock out after this many wrong passphrases within an hour
 const LOCKOUT_SECONDS = 3600;
 const LOCK_KEY = "app-lockout:authorize";
 
@@ -20,7 +20,7 @@ function page(title: string, body: string, status = 200, headers = new Headers()
   headers.set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self' https:; frame-ancestors 'none'");
   headers.set("Referrer-Policy", "no-referrer");
   const html = `<!doctype html>
-<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${escape(title)}</title>
 <style>
  body{font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans",sans-serif;max-width:28rem;margin:3rem auto;padding:0 1.2rem;line-height:1.6;color:#1d1d1f}
@@ -45,9 +45,9 @@ function hostAllowed(host: string, env: Env): boolean {
 }
 
 /**
- * 承認画面を開いたブラウザのしるし（ライブラリが Cookie で配るもの）を、フォームにも入れておく。
- * アプリ内ブラウザなどで Cookie が戻ってこないとき、POST でこれを Cookie として補う。
- * 許可には合言葉が要るので、これで守りが弱くなることはない。
+ * Also put the browser-binding value (which the library hands out as a cookie) into the form.
+ * When the cookie does not come back (e.g. in an in-app browser), the POST restores it from the form.
+ * Approval still requires the passphrase, so this does not weaken protection.
  */
 const BIND_RE = /^(__Host-[!#$%&'*+\-.^_`|~0-9A-Za-z]+)=([0-9a-f]{64})$/;
 
@@ -71,7 +71,7 @@ async function sha256(s: string): Promise<ArrayBuffer> {
   return crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
 }
 
-/** 合言葉を時間差の出ない方法で比べる */
+/** Compare the passphrase in constant time */
 async function passphraseMatches(input: string, env: Env): Promise<boolean> {
   if (!env.AUTH_PASSPHRASE || env.AUTH_PASSPHRASE.length < 12) return false;
   const [a, b] = await Promise.all([sha256(input), sha256(env.AUTH_PASSPHRASE)]);
@@ -90,22 +90,22 @@ async function recordFailure(env: Env): Promise<void> {
 function consentForm(details: ConsentDescription, handle: string, bind: string, error?: string): string {
   const name = escape(details.clientName);
   const origin = details.clientDomain
-    ? `発行元: <strong>${escape(details.clientDomain)}</strong>`
-    : "このアプリは自己申告で登録されています（名前は未確認）";
+    ? `Published by: <strong>${escape(details.clientDomain)}</strong>`
+    : "This app registered itself (its name is not verified).";
   return `
-<h1>カレンダーの読み取りを許可しますか？</h1>
+<h1>Allow read access to your calendar?</h1>
 <div class="box">
- <div><strong>${name}</strong> が、iCloud カレンダーの<strong>読み取り</strong>を求めています。</div>
+ <div><strong>${name}</strong> is asking for <strong>read-only</strong> access to your iCloud Calendar.</div>
  <div>${origin}</div>
- <div>許可の送り先: <strong>${escape(details.redirectHost)}</strong></div>
- ${details.redirectIsLoopback ? '<div class="warn">送り先はこのコンピュータ上のアプリです。自分で接続を始めたときだけ許可してください。</div>' : ""}
+ <div>Redirects to: <strong>${escape(details.redirectHost)}</strong></div>
+ ${details.redirectIsLoopback ? '<div class="warn">This redirects to an app on this computer. Only approve if you started this connection yourself.</div>' : ""}
 </div>
 ${error ? `<p class="err">${escape(error)}</p>` : ""}
 <form method="post">
  <input type="hidden" name="handle" value="${escape(handle)}">
  <input type="hidden" name="bind" value="${escape(bind)}">
- <p><label>合言葉<br><input type="password" name="passphrase" autocomplete="current-password" required autofocus></label></p>
- <p><button class="ok" name="decision" value="approve">許可</button><button class="no" name="decision" value="deny" formnovalidate>拒否</button></p>
+ <p><label>Passphrase<br><input type="password" name="passphrase" autocomplete="current-password" required autofocus></label></p>
+ <p><button class="ok" name="decision" value="approve">Allow</button><button class="no" name="decision" value="deny" formnovalidate>Deny</button></p>
 </form>`;
 }
 
@@ -116,15 +116,15 @@ async function showConsent(request: Request, env: Env): Promise<Response> {
 
   if (!hostAllowed(details.redirectHost, env)) {
     return page(
-      "接続できません",
-      `<h1>このアプリからの接続は受け付けていません</h1>
-<p>送り先 <strong>${escape(details.redirectHost)}</strong> は許可リストにありません。</p>
-<p>自分で接続したアプリなら、wrangler.jsonc の <code>ALLOWED_REDIRECT_HOSTS</code> にこのホストを足して再デプロイしてください。</p>`,
+      "Cannot connect",
+      `<h1>Connections from this app are not accepted</h1>
+<p>The redirect host <strong>${escape(details.redirectHost)}</strong> is not on the allowlist.</p>
+<p>If this is an app you connected yourself, add this host to <code>ALLOWED_REDIRECT_HOSTS</code> in wrangler.jsonc and redeploy.</p>`,
       403,
     );
   }
   const consent = await oauth.beginConsent(authRequest);
-  return page("接続の許可", consentForm(details, consent.handle, bindingFromHeaders(consent.headers)), 200, consent.headers);
+  return page("Allow connection", consentForm(details, consent.handle, bindingFromHeaders(consent.headers)), 200, consent.headers);
 }
 
 async function handleDecision(rawRequest: Request, env: Env): Promise<Response> {
@@ -140,35 +140,35 @@ async function handleDecision(rawRequest: Request, env: Env): Promise<Response> 
   }
 
   if ((await failures(env)) >= MAX_FAILURES) {
-    return page("しばらく待ってください", "<h1>まちがいが多すぎます</h1><p>1時間ほどしてから、Claude の画面で接続をやり直してください。</p>", 429);
+    return page("Please wait", "<h1>Too many wrong attempts</h1><p>Wait about an hour, then start the connection again from Claude.</p>", 429);
   }
 
   const passphrase = String(form.get("passphrase") ?? "");
   if (!(await passphraseMatches(passphrase, env))) {
     await recordFailure(env);
-    // handle はまだ使っていないので、同じ画面で入れ直せる
+    // The handle has not been used yet, so the user can try again on the same page
     return page(
-      "接続の許可",
-      `<h1>合言葉がちがいます</h1>
+      "Allow connection",
+      `<h1>Wrong passphrase</h1>
 <form method="post">
  <input type="hidden" name="handle" value="${escape(handle)}">
  <input type="hidden" name="bind" value="${escape(bind)}">
- <p><label>合言葉<br><input type="password" name="passphrase" autocomplete="current-password" required autofocus></label></p>
- <p><button class="ok" name="decision" value="approve">許可</button><button class="no" name="decision" value="deny" formnovalidate>拒否</button></p>
+ <p><label>Passphrase<br><input type="password" name="passphrase" autocomplete="current-password" required autofocus></label></p>
+ <p><button class="ok" name="decision" value="approve">Allow</button><button class="no" name="decision" value="deny" formnovalidate>Deny</button></p>
 </form>`,
       401,
     );
   }
 
-  // 付与するのは読み取りだけ（とリフレッシュ用の offline_access）
+  // Grant read access only (plus offline_access for refresh tokens)
   const approved = await oauth.approveConsent(request, handle, {
     scope: [REQUIRED_SCOPE, "offline_access"],
   });
 
-  // 念のため、保存されていた送り先をもう一度確かめる
+  // Double-check the stored redirect URI just in case
   const redirectHost = new URL(approved.request.redirectUri).hostname;
   if (!hostAllowed(redirectHost, env)) {
-    return page("接続できません", "<h1>送り先が許可リストにありません</h1>", 403);
+    return page("Cannot connect", "<h1>The redirect host is not on the allowlist</h1>", 403);
   }
 
   const { redirectTo } = await oauth.completeAuthorization({
@@ -182,7 +182,7 @@ async function handleDecision(rawRequest: Request, env: Env): Promise<Response> 
   return new Response(null, { status: 302, headers: approved.headers });
 }
 
-/** OAuth で守られていない部分（/authorize とトップページ） */
+/** Routes not protected by OAuth (/authorize and the root page) */
 export const defaultHandler = {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
@@ -198,15 +198,15 @@ export const defaultHandler = {
         if (error instanceof AuthorizationError || error instanceof CimdFetchError) {
           const message =
             error instanceof AuthorizationError
-              ? `${error.description ?? "接続要求が正しくありません"}（Claude の画面から接続をやり直してください）`
-              : "接続してきたアプリを確認できませんでした。";
-          return page("接続できません", `<h1>接続できません</h1><p>${escape(message)}</p>`, 400);
+              ? `${error.description ?? "Invalid authorization request"} (please start the connection again from Claude)`
+              : "Could not verify the app that is connecting.";
+          return page("Cannot connect", `<h1>Cannot connect</h1><p>${escape(message)}</p>`, 400);
         }
         throw error;
       }
     }
     if (url.pathname === "/") {
-      return new Response("apple-calendar-mcp: MCP の入口は /mcp です。\n", {
+      return new Response("apple-calendar-mcp: the MCP endpoint is /mcp\n", {
         headers: { "Content-Type": "text/plain; charset=utf-8" },
       });
     }

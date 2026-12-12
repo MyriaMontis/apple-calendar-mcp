@@ -1,4 +1,4 @@
-/** 試験用のサンプル（iCloud の返事に似せたもの。実在の予定ではない） */
+/** Test samples (shaped like iCloud responses; not real events) */
 export const VTIMEZONE_TOKYO = `BEGIN:VTIMEZONE
 TZID:Asia/Tokyo
 BEGIN:STANDARD
@@ -19,9 +19,9 @@ UID:simple-1
 DTSTAMP:20261201T000000Z
 DTSTART;TZID=Asia/Tokyo:20261215T130000
 DTEND;TZID=Asia/Tokyo:20261215T143000
-SUMMARY:病理学各論 試験
-LOCATION:講義室A
-DESCRIPTION:持ち物: 学生証\\n筆記用具
+SUMMARY:Final exam
+LOCATION:Room A
+DESCRIPTION:Bring: student ID\\npens
 END:VEVENT
 END:VCALENDAR`;
 
@@ -37,7 +37,7 @@ SUMMARY:IPE
 END:VEVENT
 END:VCALENDAR`;
 
-// 毎週水曜 10:00、1回だけ時間変更、1回だけ削除
+// Every Wednesday at 10:00, with one occurrence rescheduled and one deleted
 export const WEEKLY_EVENT = `BEGIN:VCALENDAR
 VERSION:2.0
 PRODID:-//Apple Inc.//macOS 15.0//EN
@@ -49,7 +49,7 @@ DTSTART;TZID=Asia/Tokyo:20261104T100000
 DTEND;TZID=Asia/Tokyo:20261104T110000
 RRULE:FREQ=WEEKLY;BYDAY=WE
 EXDATE;TZID=Asia/Tokyo:20261209T100000
-SUMMARY:ゼミ
+SUMMARY:Seminar
 END:VEVENT
 BEGIN:VEVENT
 UID:weekly-1
@@ -57,11 +57,11 @@ DTSTAMP:20261101T000000Z
 RECURRENCE-ID;TZID=Asia/Tokyo:20261216T100000
 DTSTART;TZID=Asia/Tokyo:20261216T150000
 DTEND;TZID=Asia/Tokyo:20261216T160000
-SUMMARY:ゼミ（時間変更）
+SUMMARY:Seminar (rescheduled)
 END:VEVENT
 END:VCALENDAR`;
 
-// VTIMEZONE なしで TZID だけ（ずさんなファイル）と、UTC 指定
+// A TZID without a VTIMEZONE (a sloppy file), plus a UTC time
 export const NO_VTIMEZONE = `BEGIN:VCALENDAR
 VERSION:2.0
 BEGIN:VEVENT
@@ -94,7 +94,7 @@ export const CALENDAR_LIST_XML = `<?xml version="1.0" encoding="UTF-8"?>
  <response><href>/1234567/calendars/home/</href>
   <propstat><prop>
    <resourcetype><collection/><calendar xmlns="urn:ietf:params:xml:ns:caldav"/></resourcetype>
-   <displayname>大学</displayname>
+   <displayname>School</displayname>
    <supported-calendar-component-set xmlns="urn:ietf:params:xml:ns:caldav"><comp name="VEVENT"/></supported-calendar-component-set>
    <calendar-color xmlns="http://apple.com/ns/ical/" symbolic-color="blue">#1BADF8FF</calendar-color>
   </prop><status>HTTP/1.1 200 OK</status></propstat>
@@ -103,21 +103,21 @@ export const CALENDAR_LIST_XML = `<?xml version="1.0" encoding="UTF-8"?>
  <response><href>/1234567/calendars/work%20cal/</href>
   <propstat><prop>
    <resourcetype><collection/><calendar xmlns="urn:ietf:params:xml:ns:caldav"/></resourcetype>
-   <displayname>開発</displayname>
+   <displayname>Work</displayname>
    <supported-calendar-component-set xmlns="urn:ietf:params:xml:ns:caldav"><comp name="VEVENT"/></supported-calendar-component-set>
   </prop><status>HTTP/1.1 200 OK</status></propstat>
  </response>
  <response><href>/1234567/calendars/tasks/</href>
   <propstat><prop>
    <resourcetype><collection/><calendar xmlns="urn:ietf:params:xml:ns:caldav"/></resourcetype>
-   <displayname>リマインダー</displayname>
+   <displayname>Reminders</displayname>
    <supported-calendar-component-set xmlns="urn:ietf:params:xml:ns:caldav"><comp name="VTODO"/></supported-calendar-component-set>
   </prop><status>HTTP/1.1 200 OK</status></propstat>
  </response>
  <response><href>/1234567/calendars/inbox/</href><propstat><prop><resourcetype><collection/><schedule-inbox xmlns="urn:ietf:params:xml:ns:caldav"/></resourcetype></prop><status>HTTP/1.1 200 OK</status></propstat></response>
 </multistatus>`;
 
-/** iCloud 風: calendar-data を CDATA で、改行を &#13; で返す版も混ぜる */
+/** iCloud-style: mix calendar-data returned as CDATA and with line breaks as &#13; */
 export const reportXml = (objects: { href: string; ics: string; style?: "cdata" | "escaped" }[]) =>
   `<?xml version="1.0" encoding="UTF-8"?>
 <multistatus xmlns="DAV:">${objects

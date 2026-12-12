@@ -1,26 +1,26 @@
-/** iCalendar（.ics）を読んで、期間内の予定（繰り返しは展開）にする */
+/** Parse iCalendar (.ics) data into events within a range (with recurrences expanded) */
 import ICAL from "ical.js";
 import { formatDate, formatDateTime, isValidTimeZone, zonedWallTimeToDate } from "./time";
 
 export interface CalendarEvent {
   calendar: string;
   title: string;
-  /** 終日なら "YYYY-MM-DD"、それ以外は "YYYY-MM-DDTHH:mm+09:00" */
+  /** "YYYY-MM-DD" for all-day events, otherwise "YYYY-MM-DDTHH:mm+09:00" */
   start: string;
-  /** 終日なら最終日（その日を含む）、それ以外は終了時刻 */
+  /** Last day (inclusive) for all-day events, otherwise the end time */
   end: string;
   allDay: boolean;
   location?: string;
   notes?: string;
   recurring?: boolean;
-  /** 並べ替え用（出力しない） */
+  /** For sorting (not included in output) */
   startMs: number;
   endMs: number;
 }
 
-/** 1つの予定ファイルから、繰り返しを最大でいくつ展開するか（CPU時間の上限対策） */
+/** Maximum recurrences to expand per event object (to stay within CPU time limits) */
 const MAX_ITERATIONS = 20000;
-/** メモの長さの上限 */
+/** Maximum length of notes */
 const MAX_NOTES = 1000;
 
 function text(v: unknown): string | undefined {
@@ -30,10 +30,10 @@ function text(v: unknown): string | undefined {
 }
 
 /**
- * ICAL.Time を UTC の瞬間にする。
- * - Z付き / VTIMEZONE が同じファイルにある → そのまま
- * - TZID はあるが定義がない → TZID を IANA 名として解釈（だめなら表示用タイムゾーン）
- * - 浮動時刻・終日 → 表示用タイムゾーンの壁時計として解釈
+ * Convert an ICAL.Time to a UTC instant.
+ * - UTC (Z) or a VTIMEZONE in the same file → use as is
+ * - TZID without a definition → treat the TZID as an IANA name (falling back to the display time zone)
+ * - Floating times and all-day dates → treat as wall-clock time in the display time zone
  */
 function toDate(t: ICAL.Time, tzidHint: string | undefined, displayTz: string): Date {
   const zone = t.zone;
@@ -71,7 +71,7 @@ function buildEvent(
   const startDate = toDate(start, tzStart, displayTz);
   let endDate = end ? toDate(end, tzEnd, displayTz) : startDate;
   if (allDay && endDate.getTime() <= startDate.getTime()) {
-    // DTEND なしの終日予定は1日
+    // An all-day event without DTEND lasts one day
     endDate = new Date(startDate.getTime() + 24 * 3600 * 1000);
   }
   if (endDate.getTime() < startDate.getTime()) endDate = startDate;
@@ -79,11 +79,11 @@ function buildEvent(
   const notes = text(item.description);
   const ev: CalendarEvent = {
     calendar: calendarName,
-    title: text(item.summary) ?? "（タイトルなし）",
+    title: text(item.summary) ?? "(No title)",
     allDay,
     start: allDay ? formatDate(startDate, displayTz) : formatDateTime(startDate, displayTz),
     end: allDay
-      ? // 終日は「その日を含む最終日」で見せる
+      ? // For all-day events, show the last day inclusively
         formatDate(new Date(endDate.getTime() - 1), displayTz)
       : formatDateTime(endDate, displayTz),
     startMs: startDate.getTime(),
@@ -98,7 +98,7 @@ function buildEvent(
 
 function overlaps(ev: CalendarEvent, rangeStart: Date, rangeEnd: Date): boolean {
   const s = ev.startMs;
-  const e = ev.endMs === ev.startMs ? ev.startMs + 1 : ev.endMs; // 長さ0の予定も拾う
+  const e = ev.endMs === ev.startMs ? ev.startMs + 1 : ev.endMs; // include zero-length events
   return s < rangeEnd.getTime() && e > rangeStart.getTime();
 }
 
@@ -107,7 +107,7 @@ function isCancelled(comp: ICAL.Component): boolean {
 }
 
 /**
- * 1つの予定ファイル（VCALENDAR）を、期間 [rangeStart, rangeEnd) に重なる予定の一覧にする。
+ * Turn one event object (VCALENDAR) into the list of events overlapping [rangeStart, rangeEnd).
  */
 export function expandCalendarObject(
   icsText: string,
@@ -124,7 +124,7 @@ export function expandCalendarObject(
   const exceptions = vevents.filter((c) => c.hasProperty("recurrence-id"));
   const out: CalendarEvent[] = [];
 
-  // 親（RECURRENCE-ID なし）がない例外は、それぞれ単独の予定として扱う
+  // Exceptions without a master (no RECURRENCE-ID-less event) are treated as standalone events
   const orphanExceptions: ICAL.Component[] = [];
   const masterByUid = new Map<string, ICAL.Event>();
 
@@ -142,7 +142,7 @@ export function expandCalendarObject(
     }
   }
 
-  const slackMs = 366 * 24 * 3600 * 1000; // 前後に大きく動かされた例外も拾うための余裕
+  const slackMs = 366 * 24 * 3600 * 1000; // slack to catch exceptions moved far from their original date
 
   for (const master of masterByUid.values()) {
     if (!master.isRecurring()) {
